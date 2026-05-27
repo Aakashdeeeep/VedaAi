@@ -11,7 +11,7 @@
     "worker:prod": "node dist/worker/index.js"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.24.3",
+    "@google/generative-ai": "^0.24.1",
     "bullmq": "^5.4.2",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",

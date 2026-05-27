@@ -1,7 +1,7 @@
-import Anthropic from '@anthropic-ai/sdk';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { IAssignment } from '../models/Assignment';
 
-const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
 
 const TYPE_MAP: Record<string, string> = {
   'Multiple Choice Questions': 'multiple-choice',
@@ -21,19 +21,18 @@ export async function generatePaper(
   await onProgress(10, 'Preparing prompt...');
 
   const sections = assignment.questionConfigs.map((config, i) => {
-    const qType = TYPE_MAP[config.type] || 'short-answer';
     const sectionLetter = String.fromCharCode(65 + i);
     return {
       sectionTitle: `Section ${sectionLetter}`,
       questionType: config.type,
-      apiType: qType,
+      apiType: TYPE_MAP[config.type] || 'short-answer',
       count: config.count,
       marksPerQuestion: config.marksPerQuestion,
       difficulty: config.difficulty || 'mixed',
     };
   });
 
-  await onProgress(20, 'Sending to AI...');
+  await onProgress(20, 'Sending to Gemini AI...');
 
   const sectionPrompts = sections
     .map(
@@ -56,7 +55,7 @@ ${assignment.additionalInstructions ? `- Additional Instructions: ${assignment.a
 Sections to generate:
 ${sectionPrompts}
 
-CRITICAL: Respond ONLY with a valid JSON object. No markdown, no backticks, no explanations, no extra text before or after. The JSON must strictly follow this schema:
+CRITICAL: Respond ONLY with a valid JSON object. No markdown, no backticks, no explanations, no extra text before or after the JSON. The JSON must strictly follow this schema:
 
 {
   "title": "string - descriptive title",
@@ -86,33 +85,31 @@ Rules:
 - Make questions specific to "${assignment.topic}" in ${assignment.subject}
 - Generate exactly the number of questions specified for each section`;
 
-  await onProgress(70, 'Generating questions with AI...');
+  await onProgress(70, 'Generating questions with Gemini AI...');
 
-  const response = await client.messages.create({
-    model: 'claude-sonnet-4-20250514',
-    max_tokens: 8000,
-    messages: [{ role: 'user', content: prompt }],
+  const model = genAI.getGenerativeModel({
+    model: 'gemini-2.0-flash',
+    generationConfig: {
+      responseMimeType: 'application/json',
+      maxOutputTokens: 8192,
+      temperature: 0.7,
+    },
   });
+
+  const result = await model.generateContent(prompt);
+  const text = result.response.text().trim();
 
   await onProgress(90, 'Parsing AI response...');
 
-  const content = response.content[0];
-  if (content.type !== 'text') {
-    throw new Error('Unexpected response type from Claude');
-  }
-
   let parsed: any;
   try {
-    const text = content.text.trim();
     const jsonStart = text.indexOf('{');
     const jsonEnd = text.lastIndexOf('}');
-    if (jsonStart === -1 || jsonEnd === -1) {
-      throw new Error('No JSON found in response');
-    }
+    if (jsonStart === -1 || jsonEnd === -1) throw new Error('No JSON found in response');
     parsed = JSON.parse(text.substring(jsonStart, jsonEnd + 1));
   } catch (err) {
-    console.error('Failed to parse AI response:', content.text.substring(0, 500));
-    throw new Error('Failed to parse AI response as JSON');
+    console.error('Failed to parse Gemini response:', text.substring(0, 500));
+    throw new Error('Failed to parse Gemini response as JSON');
   }
 
   if (!parsed.sections || !Array.isArray(parsed.sections)) {
